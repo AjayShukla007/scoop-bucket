@@ -1,0 +1,55 @@
+name: Scoop Bucket Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-scoop:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout bucket repository
+        uses: actions/checkout@v4
+
+      - name: Validate manifest JSON (UTF-8 without BOM)
+        shell: pwsh
+        run: |
+          $path = "bucket/localbridge.json"
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $path))
+          if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+            throw "$path contains a UTF-8 BOM"
+          }
+          $null = Get-Content -Raw -Encoding utf8 $path | ConvertFrom-Json
+          Write-Host "Validated $path (valid JSON, no BOM)"
+
+      - name: Install Scoop
+        shell: pwsh
+        run: |
+          irm get.scoop.sh -OutFile install.ps1
+          .\install.ps1 -RunAsAdmin
+          Remove-Item install.ps1 -Force
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:USERPROFILE\scoop\shims"
+
+      - name: Install package from local manifest
+        shell: pwsh
+        run: scoop install .\bucket\localbridge.json
+
+      - name: Verify CLI binaries
+        shell: pwsh
+        run: |
+          localbridge version
+          lb version
+
+      - name: Verify checkver against manifest
+        shell: pwsh
+        run: |
+          $checkver = "$env:USERPROFILE\scoop\apps\scoop\current\bin\checkver.ps1"
+          & $checkver -App localbridge -Dir "$PWD\bucket"
+
+      - name: Uninstall package
+        if: always()
+        shell: pwsh
+        run: scoop uninstall localbridge
